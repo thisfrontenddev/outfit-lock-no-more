@@ -1,3 +1,8 @@
+module OutfitLockNoMore
+
+@if(ModuleExists("ModSettingsModule"))
+import ModSettingsModule.*
+
 public class OutfitLockHelper {
 
   public static func ShouldForceUnlock(controller: ref<InventoryItemDisplayController>) -> Bool {
@@ -28,9 +33,52 @@ public class OutfitLockHelper {
 
 }
 
+public class UserSettingsSS extends ScriptableSystem {
+  @runtimeProperty("ModSettings.mod", "Outfit Lock No More")
+  @runtimeProperty("ModSettings.displayName", "Mod enabled")
+  @runtimeProperty("ModSettings.description", "Turn the mod on or off without uninstalling.")
+  public let modEnabled: Bool = true;
+
+  public static func GetSS() -> ref<UserSettingsSS> =
+    GameInstance.GetScriptableSystemsContainer(GetGameInstance()).Get(NameOf<UserSettingsSS>()) as UserSettingsSS
+
+  @if(ModuleExists("ModSettingsModule"))
+  private func RegisterModSettings() {
+    ModSettings.RegisterListenerToClass(this);
+  }
+
+  @if(!ModuleExists("ModSettingsModule"))
+  private func RegisterModSettings() {}
+
+  @if(ModuleExists("ModSettingsModule"))
+  private func UnregisterModSettings() {
+    ModSettings.UnregisterListenerToClass(this);
+  }
+
+  @if(!ModuleExists("ModSettingsModule"))
+  private func UnregisterModSettings() {}
+
+  public func OnAttach() -> Void {
+    this.RegisterModSettings();
+  }
+
+  public func OnDetach() -> Void {
+    this.UnregisterModSettings();
+  }
+}
+
 @wrapMethod(InventoryItemDisplayController)
 public final func IsLocked() -> Bool {
   let locked = wrappedMethod();
+  let settings = UserSettingsSS.GetSS();
+
+  if !IsDefined(settings) {
+    return locked;
+  };
+
+  if !settings.modEnabled {
+    return locked;
+  };
 
   if locked && OutfitLockHelper.ShouldForceUnlock(this) {
     this.m_isLocked = false;
@@ -44,6 +92,15 @@ public final func IsLocked() -> Bool {
 @wrapMethod(gameuiInventoryGameController)
 private final func IsUnequipBlocked(itemID: ItemID) -> Bool {
   let blocked = wrappedMethod(itemID);
+  let settings = UserSettingsSS.GetSS();
+
+  if !IsDefined(settings) {
+    return blocked;
+  };
+
+  if !settings.modEnabled {
+    return blocked;
+  };
 
   if blocked && OutfitLockHelper.ShouldIgnoreBlock(itemID) {
     return false;
@@ -54,6 +111,18 @@ private final func IsUnequipBlocked(itemID: ItemID) -> Bool {
 
 @wrapMethod(gameuiInventoryGameController)
 private final func UnequipItem(controller: ref<InventoryItemDisplayController>, const itemData: script_ref<InventoryItemData>) -> Void {
+  let settings = UserSettingsSS.GetSS();
+
+  if !IsDefined(settings) {
+    wrappedMethod(controller, itemData);
+    return;
+  };
+
+  if !settings.modEnabled {
+    wrappedMethod(controller, itemData);
+    return;
+  };
+
   if OutfitLockHelper.IsWardrobeController(controller) {
     this.m_InventoryManager.UnequipItem(controller.GetEquipmentArea(), controller.GetSlotIndex(), true);
     this.m_InventoryManager.RemoveInventoryItemFromCache(controller.GetItemID());
@@ -65,6 +134,18 @@ private final func UnequipItem(controller: ref<InventoryItemDisplayController>, 
 
 @wrapMethod(InventoryItemModeLogicController)
 private final func UnequipItem(controller: ref<InventoryItemDisplayController>, const itemData: script_ref<InventoryItemData>) -> Void {
+  let settings = UserSettingsSS.GetSS();
+
+  if !IsDefined(settings) {
+    wrappedMethod(controller, itemData);
+    return;
+  };
+
+  if !settings.modEnabled {
+    wrappedMethod(controller, itemData);
+    return;
+  };
+
   if OutfitLockHelper.IsWardrobeController(controller) {
     this.m_InventoryManager.UnequipItem(controller.GetEquipmentArea(), controller.GetSlotIndex(), true);
     this.m_InventoryManager.RemoveInventoryItemFromCache(controller.GetItemID());
@@ -77,6 +158,15 @@ private final func UnequipItem(controller: ref<InventoryItemDisplayController>, 
 @wrapMethod(InventoryItemModeLogicController)
 private final func IsUnequipBlocked(itemID: ItemID) -> Bool {
   let blocked = wrappedMethod(itemID);
+  let settings = UserSettingsSS.GetSS();
+
+  if !IsDefined(settings) {
+    return blocked;
+  };
+
+  if !settings.modEnabled {
+    return blocked;
+  };
 
   if blocked && OutfitLockHelper.ShouldIgnoreBlock(itemID) {
     return false;
