@@ -11,8 +11,15 @@ public class OutfitLockHelper {
       return false;
     };
 
+    // Always allow unlocking the Outfit slot itself
     if OutfitLockHelper.IsWardrobeController(controller) {
       return true;
+    };
+
+    // For individual clothing slots: if a quest outfit is equipped, don't unlock them
+    // Player needs to remove the quest outfit first
+    if OutfitLockHelper.IsQuestOutfitEquipped() {
+      return false;
     };
 
     if settings.unlockQuestClothing && OutfitLockHelper.IsClothingController(controller) {
@@ -37,8 +44,14 @@ public class OutfitLockHelper {
       return false;
     };
 
+    // Always allow unequipping items from the Outfit slot itself
     if Equals(equipArea.Type(), gamedataEquipmentArea.Outfit) {
       return true;
+    };
+
+    // Player needs to remove the quest outfit first
+    if OutfitLockHelper.IsQuestOutfitEquipped() {
+      return false;
     };
 
     let settings = UserSettingsSS.GetSS();
@@ -47,19 +60,6 @@ public class OutfitLockHelper {
     };
 
     return false;
-  }
-
-  public static func IsQuestItem(itemID: ItemID) -> Bool {
-    if !ItemID.IsValid(itemID) {
-      return false;
-    };
-
-    let itemRecord = TweakDBInterface.GetItemRecord(ItemID.GetTDBID(itemID));
-    if !IsDefined(itemRecord) {
-      return false;
-    };
-
-    return itemRecord.TagsContains(n"Quest") || itemRecord.TagsContains(n"UnequipBlocked");
   }
 
   public static func IsWardrobeController(controller: ref<InventoryItemDisplayController>) -> Bool {
@@ -81,6 +81,38 @@ public class OutfitLockHelper {
         || Equals(area, gamedataEquipmentArea.OuterChest)
         || Equals(area, gamedataEquipmentArea.Legs)
         || Equals(area, gamedataEquipmentArea.Feet);
+  }
+
+  // Check if a quest outfit is currently equipped (like the militech suit during the heist)
+  public static func IsQuestOutfitEquipped() -> Bool {
+    let player = GetPlayer(GetGameInstance());
+    if !IsDefined(player) {
+      return false;
+    };
+
+    let equipSystem = EquipmentSystem.GetInstance(player);
+    if !IsDefined(equipSystem) {
+      return false;
+    };
+
+    let playerData = equipSystem.GetPlayerData(player);
+    if !IsDefined(playerData) {
+      return false;
+    };
+
+    // Check if there's an item in the Outfit slot
+    let outfitItemID = playerData.GetActiveItem(gamedataEquipmentArea.Outfit);
+    if !ItemID.IsValid(outfitItemID) {
+      return false;
+    };
+
+    // Check if the outfit is a quest item (has Quest or UnequipBlocked tag)
+    let itemRecord = TweakDBInterface.GetItemRecord(ItemID.GetTDBID(outfitItemID));
+    if !IsDefined(itemRecord) {
+      return false;
+    };
+
+    return itemRecord.TagsContains(n"Quest") || itemRecord.TagsContains(n"UnequipBlocked");
   }
 
 }
@@ -180,15 +212,26 @@ private final func UnequipItem(controller: ref<InventoryItemDisplayController>, 
     return;
   };
 
+  let area = controller.GetEquipmentArea();
+  let slotIndex = controller.GetSlotIndex();
+  let itemID = controller.GetItemID();
+
+  // Always allow unequipping from the Outfit slot itself
   if OutfitLockHelper.IsWardrobeController(controller) {
-    this.m_InventoryManager.UnequipItem(controller.GetEquipmentArea(), controller.GetSlotIndex(), true);
-    this.m_InventoryManager.RemoveInventoryItemFromCache(controller.GetItemID());
+    this.m_InventoryManager.UnequipItem(area, slotIndex, true);
+    this.m_InventoryManager.RemoveInventoryItemFromCache(itemID);
+    return;
+  };
+
+  // Player needs to remove the quest outfit first
+  if OutfitLockHelper.IsQuestOutfitEquipped() {
+    wrappedMethod(controller, itemData);
     return;
   };
 
   if settings.unlockQuestClothing && OutfitLockHelper.IsClothingController(controller) {
-    this.m_InventoryManager.UnequipItem(controller.GetEquipmentArea(), controller.GetSlotIndex(), true);
-    this.m_InventoryManager.RemoveInventoryItemFromCache(controller.GetItemID());
+    this.m_InventoryManager.UnequipItem(area, slotIndex, true);
+    this.m_InventoryManager.RemoveInventoryItemFromCache(itemID);
     return;
   };
 
@@ -209,15 +252,26 @@ private final func UnequipItem(controller: ref<InventoryItemDisplayController>, 
     return;
   };
 
+  let area = controller.GetEquipmentArea();
+  let slotIndex = controller.GetSlotIndex();
+  let itemID = controller.GetItemID();
+
+  // Always allow unequipping from the Outfit slot itself
   if OutfitLockHelper.IsWardrobeController(controller) {
-    this.m_InventoryManager.UnequipItem(controller.GetEquipmentArea(), controller.GetSlotIndex(), true);
-    this.m_InventoryManager.RemoveInventoryItemFromCache(controller.GetItemID());
+    this.m_InventoryManager.UnequipItem(area, slotIndex, true);
+    this.m_InventoryManager.RemoveInventoryItemFromCache(itemID);
+    return;
+  };
+
+  // Player needs to remove the quest outfit first
+  if OutfitLockHelper.IsQuestOutfitEquipped() {
+    wrappedMethod(controller, itemData);
     return;
   };
 
   if settings.unlockQuestClothing && OutfitLockHelper.IsClothingController(controller) {
-    this.m_InventoryManager.UnequipItem(controller.GetEquipmentArea(), controller.GetSlotIndex(), true);
-    this.m_InventoryManager.RemoveInventoryItemFromCache(controller.GetItemID());
+    this.m_InventoryManager.UnequipItem(area, slotIndex, true);
+    this.m_InventoryManager.RemoveInventoryItemFromCache(itemID);
     return;
   };
 
@@ -243,4 +297,3 @@ private final func IsUnequipBlocked(itemID: ItemID) -> Bool {
 
   return blocked;
 }
-
