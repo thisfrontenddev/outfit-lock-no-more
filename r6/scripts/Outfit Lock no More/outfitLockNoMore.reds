@@ -6,7 +6,20 @@ import ModSettingsModule.*
 public class OutfitLockHelper {
 
   public static func ShouldForceUnlock(controller: ref<InventoryItemDisplayController>) -> Bool {
-    return OutfitLockHelper.IsWardrobeController(controller);
+    let settings = UserSettingsSS.GetSS();
+    if !IsDefined(settings) {
+      return false;
+    };
+
+    if OutfitLockHelper.IsWardrobeController(controller) {
+      return true;
+    };
+
+    if settings.unlockQuestClothing && OutfitLockHelper.IsClothingController(controller) {
+      return true;
+    };
+
+    return false;
   }
 
   public static func ShouldIgnoreBlock(itemID: ItemID) -> Bool {
@@ -20,15 +33,54 @@ public class OutfitLockHelper {
     };
 
     let equipArea = itemRecord.EquipArea();
-    return IsDefined(equipArea) && Equals(equipArea.Type(), gamedataEquipmentArea.Outfit);
+    if !IsDefined(equipArea) {
+      return false;
+    };
+
+    if Equals(equipArea.Type(), gamedataEquipmentArea.Outfit) {
+      return true;
+    };
+
+    let settings = UserSettingsSS.GetSS();
+    if IsDefined(settings) && settings.unlockQuestClothing && OutfitLockHelper.IsClothingArea(equipArea.Type()) {
+      return true;
+    };
+
+    return false;
+  }
+
+  public static func IsQuestItem(itemID: ItemID) -> Bool {
+    if !ItemID.IsValid(itemID) {
+      return false;
+    };
+
+    let itemRecord = TweakDBInterface.GetItemRecord(ItemID.GetTDBID(itemID));
+    if !IsDefined(itemRecord) {
+      return false;
+    };
+
+    return itemRecord.TagsContains(n"Quest") || itemRecord.TagsContains(n"UnequipBlocked");
   }
 
   public static func IsWardrobeController(controller: ref<InventoryItemDisplayController>) -> Bool {
     return IsDefined(controller) && OutfitLockHelper.IsWardrobeArea(controller.GetEquipmentArea());
   }
 
+  public static func IsClothingController(controller: ref<InventoryItemDisplayController>) -> Bool {
+    return IsDefined(controller) && OutfitLockHelper.IsClothingArea(controller.GetEquipmentArea());
+  }
+
   private static func IsWardrobeArea(area: gamedataEquipmentArea) -> Bool {
     return Equals(area, gamedataEquipmentArea.Outfit);
+  }
+
+  private static func IsClothingArea(area: gamedataEquipmentArea) -> Bool {
+    return Equals(area, gamedataEquipmentArea.Head)
+        || Equals(area, gamedataEquipmentArea.Face)
+        || Equals(area, gamedataEquipmentArea.InnerChest)
+        || Equals(area, gamedataEquipmentArea.OuterChest)
+        || Equals(area, gamedataEquipmentArea.Legs)
+        || Equals(area, gamedataEquipmentArea.Feet);
   }
 
 }
@@ -38,6 +90,11 @@ public class UserSettingsSS extends ScriptableSystem {
   @runtimeProperty("ModSettings.displayName", "Mod enabled")
   @runtimeProperty("ModSettings.description", "Turn the mod on or off without uninstalling.")
   public let modEnabled: Bool = true;
+
+  @runtimeProperty("ModSettings.mod", "Outfit Lock No More")
+  @runtimeProperty("ModSettings.displayName", "Unlock quest clothing")
+  @runtimeProperty("ModSettings.description", "Allow removing quest clothing like corpo lifepath starting outfit or Johnny's clothes.")
+  public let unlockQuestClothing: Bool = true;
 
   public static func GetSS() -> ref<UserSettingsSS> =
     GameInstance.GetScriptableSystemsContainer(GetGameInstance()).Get(NameOf<UserSettingsSS>()) as UserSettingsSS
@@ -129,6 +186,12 @@ private final func UnequipItem(controller: ref<InventoryItemDisplayController>, 
     return;
   };
 
+  if settings.unlockQuestClothing && OutfitLockHelper.IsClothingController(controller) {
+    this.m_InventoryManager.UnequipItem(controller.GetEquipmentArea(), controller.GetSlotIndex(), true);
+    this.m_InventoryManager.RemoveInventoryItemFromCache(controller.GetItemID());
+    return;
+  };
+
   wrappedMethod(controller, itemData);
 }
 
@@ -147,6 +210,12 @@ private final func UnequipItem(controller: ref<InventoryItemDisplayController>, 
   };
 
   if OutfitLockHelper.IsWardrobeController(controller) {
+    this.m_InventoryManager.UnequipItem(controller.GetEquipmentArea(), controller.GetSlotIndex(), true);
+    this.m_InventoryManager.RemoveInventoryItemFromCache(controller.GetItemID());
+    return;
+  };
+
+  if settings.unlockQuestClothing && OutfitLockHelper.IsClothingController(controller) {
     this.m_InventoryManager.UnequipItem(controller.GetEquipmentArea(), controller.GetSlotIndex(), true);
     this.m_InventoryManager.RemoveInventoryItemFromCache(controller.GetItemID());
     return;
