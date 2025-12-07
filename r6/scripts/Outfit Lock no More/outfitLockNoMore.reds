@@ -3,6 +3,9 @@ module OutfitLockNoMore
 @if(ModuleExists("ModSettingsModule"))
 import ModSettingsModule.*
 
+@if(ModuleExists("EquipmentEx"))
+import EquipmentEx.OutfitSystem
+
 public class OutfitLockHelper {
 
   public static func ShouldForceUnlock(controller: ref<InventoryItemDisplayController>) -> Bool {
@@ -296,4 +299,66 @@ private final func IsUnequipBlocked(itemID: ItemID) -> Bool {
   };
 
   return blocked;
+}
+
+// =============================================================================
+// EquipmentEx Integration
+// =============================================================================
+// 
+// EquipmentEx's OutfitSystem.IsBlocked() has two blocking conditions:
+// 1. m_state.IsDisabled() - set when game sends QuestDisableWardrobeSetRequest
+// 2. Item in AttachmentSlots.Outfit has "UnequipBlocked" tag
+//
+// We bypass condition 1 by re-enabling the outfit system.
+// Condition 2 remains active - player must remove quest outfit first via base game
+// inventory (which this mod already supports), then EquipmentEx will work.
+//
+// We enable the outfit system in multiple places to ensure it works:
+// 1. When OnQuestDisableWardrobeSetRequest is called
+// 2. When player opens inventory (in case systems weren't ready earlier)
+
+@if(ModuleExists("EquipmentEx"))
+@wrapMethod(EquipmentSystemPlayerData)
+public final func OnQuestDisableWardrobeSetRequest(request: ref<QuestDisableWardrobeSetRequest>) {
+  wrappedMethod(request);
+
+  let settings = UserSettingsSS.GetSS();
+  if !IsDefined(settings) || !settings.modEnabled {
+    return;
+  };
+
+  let outfitSystem = OutfitSystem.GetInstance(this.m_owner.GetGame());
+  if IsDefined(outfitSystem) {
+    outfitSystem.Enable();
+  };
+}
+
+// Also enable when inventory is opened, in case the above didn't work due to initialization order
+@if(ModuleExists("EquipmentEx"))
+@wrapMethod(gameuiInventoryGameController)
+protected cb func OnInitialize() -> Bool {
+  let result = wrappedMethod();
+
+  let settings = UserSettingsSS.GetSS();
+  if !IsDefined(settings) || !settings.modEnabled {
+    return result;
+  };
+
+  // Enable outfit system if it's disabled but no blocked outfit is equipped
+  let player = this.GetPlayerControlledObject();
+  if IsDefined(player) {
+    let outfitSystem = OutfitSystem.GetInstance(player.GetGame());
+    if IsDefined(outfitSystem) && outfitSystem.IsDisabled() {
+      // Check if there's actually a blocked outfit - if not, safe to enable
+      let transactionSystem = GameInstance.GetTransactionSystem(player.GetGame());
+      let outfitItem = transactionSystem.GetItemInSlot(player, t"AttachmentSlots.Outfit");
+      let hasBlockedOutfit = IsDefined(outfitItem) && outfitItem.GetItemData().HasTag(n"UnequipBlocked");
+      
+      if !hasBlockedOutfit {
+        outfitSystem.Enable();
+      };
+    };
+  };
+
+  return result;
 }
