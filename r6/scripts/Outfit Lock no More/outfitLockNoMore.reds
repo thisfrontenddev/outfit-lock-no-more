@@ -1,10 +1,11 @@
-module OutfitLockNoMore
+// Outfit Lock No More
+// Allows changing outfit clothes through Equipment Ex even when quest outfits are equipped
+
+@if(ModuleExists("EquipmentEx"))
+import EquipmentEx.*
 
 @if(ModuleExists("ModSettingsModule"))
 import ModSettingsModule.*
-
-@if(ModuleExists("EquipmentEx"))
-import EquipmentEx.OutfitSystem
 
 public class OutfitLockHelper {
 
@@ -305,18 +306,126 @@ private final func IsUnequipBlocked(itemID: ItemID) -> Bool {
 // EquipmentEx Integration
 // =============================================================================
 // 
-// EquipmentEx's OutfitSystem.IsBlocked() has two blocking conditions:
-// 1. m_state.IsDisabled() - set when game sends QuestDisableWardrobeSetRequest
-// 2. Item in AttachmentSlots.Outfit has "UnequipBlocked" tag
+// EquipmentEx's OutfitSystem.IsBlocked() blocks when AttachmentSlots.Outfit has
+// an UnequipBlocked quest outfit. Since we can't wrap mod classes directly,
+// we detect when the user interacts with the wardrobe (hover/click on slots)
+// and clear the quest outfit at that moment, before EEX processes the action.
 //
-// We bypass condition 1 by re-enabling the outfit system.
-// Condition 2 remains active - player must remove quest outfit first via base game
-// inventory (which this mod already supports), then EquipmentEx will work.
-//
-// We enable the outfit system in multiple places to ensure it works:
-// 1. When OnQuestDisableWardrobeSetRequest is called
-// 2. When player opens inventory (in case systems weren't ready earlier)
+// We use OnHoverOver on the wardrobe widget - when user hovers over outfit slots,
+// we clear the quest outfit. Then when they click, IsBlocked() passes.
 
+// Watcher callback that monitors for wardrobe widget and registers callbacks
+@if(ModuleExists("EquipmentEx"))
+public class OLMN_WardrobeWatcher extends DelayCallback {
+  private let m_controller: wref<gameuiInventoryGameController>;
+  private let m_player: wref<GameObject>;
+  private let m_active: Bool;
+  private let m_registeredWidget: wref<inkWidget>;
+
+  public static func Create(controller: ref<gameuiInventoryGameController>, player: ref<GameObject>) -> ref<OLMN_WardrobeWatcher> {
+    let self = new OLMN_WardrobeWatcher();
+    self.m_controller = controller;
+    self.m_player = player;
+    self.m_active = true;
+    return self;
+  }
+
+  public func Stop() {
+    this.m_active = false;
+  }
+
+  public func Call() {
+    // Stop if watcher was deactivated or controller is gone
+    if !this.m_active || !IsDefined(this.m_controller) || !IsDefined(this.m_player) {
+      return;
+    };
+
+    let settings = UserSettingsSS.GetSS();
+    if !IsDefined(settings) || !settings.modEnabled {
+      this.Reschedule();
+      return;
+    };
+
+    // Check if wardrobe widget exists
+    let wardrobeWidget = this.m_controller.GetChildWidgetByPath(n"wardrobe");
+    
+    // Register callbacks if we have a widget and it's different from what we registered on
+    // (widget changes when wardrobe is closed and reopened within same inventory session)
+    if IsDefined(wardrobeWidget) && !Equals(wardrobeWidget, this.m_registeredWidget) {
+      // Register press callback (fires on mouse down, BEFORE OnClick)
+      // This clears the quest outfit right when user clicks, before EEX processes the click
+      wardrobeWidget.RegisterToCallback(n"OnPress", this.m_controller, n"OLMN_OnWardrobeInteraction");
+      this.m_registeredWidget = wardrobeWidget;
+    };
+    
+    // Clear reference when wardrobe is closed so we re-register on next open
+    if !IsDefined(wardrobeWidget) {
+      this.m_registeredWidget = null;
+    };
+
+    this.Reschedule();
+  }
+
+  private func Reschedule() {
+    if this.m_active && IsDefined(this.m_player) {
+      GameInstance.GetDelaySystem(this.m_player.GetGame()).DelayCallback(this, 0.1, false);
+    };
+  }
+}
+
+// Store watcher reference on controller
+@if(ModuleExists("EquipmentEx"))
+@addField(gameuiInventoryGameController)
+private let m_olmn_wardrobeWatcher: ref<OLMN_WardrobeWatcher>;
+
+// Callback when user interacts with wardrobe (press/click on items)
+@if(ModuleExists("EquipmentEx"))
+@addMethod(gameuiInventoryGameController)
+protected cb func OLMN_OnWardrobeInteraction(evt: ref<inkPointerEvent>) -> Bool {
+  let settings = UserSettingsSS.GetSS();
+  if !IsDefined(settings) || !settings.modEnabled {
+    return false;
+  };
+
+  let player = this.GetPlayerControlledObject();
+  if !IsDefined(player) {
+    return false;
+  };
+
+  let game = player.GetGame();
+  let transactionSystem = GameInstance.GetTransactionSystem(game);
+  
+  // Check if quest outfit exists in the attachment slot
+  // We check every time in case a quest re-equipped the outfit
+  let outfitItem = transactionSystem.GetItemInSlot(player, t"AttachmentSlots.Outfit");
+  if IsDefined(outfitItem) && outfitItem.GetItemData().HasTag(n"UnequipBlocked") {
+    // We need to clear from BOTH the attachment slot AND the equipment system
+    // Just removing from attachment slot leaves it in equipment data
+    
+    // 1. Remove from attachment slot (visual)
+    transactionSystem.RemoveItemFromSlot(player, t"AttachmentSlots.Outfit");
+    
+    // 2. Unequip from equipment system (data)
+    let equipmentSystem = EquipmentSystem.GetInstance(player);
+    if IsDefined(equipmentSystem) {
+      let equipmentData = equipmentSystem.GetPlayerData(player);
+      if IsDefined(equipmentData) {
+        // Force unequip the outfit from the Outfit equipment area
+        let outfitAreaIndex = equipmentData.GetEquipAreaIndex(gamedataEquipmentArea.Outfit);
+        equipmentData.UnequipItem(outfitAreaIndex, 0, true);
+      };
+    };
+  };
+
+  // Enable outfit system if it was disabled by quests
+  if IsDefined(this.m_outfitSystem) && this.m_outfitSystem.IsDisabled() {
+    this.m_outfitSystem.Enable();
+  };
+
+  return false; // Don't consume the event, let EEX handle it too
+}
+
+// Re-enable outfit system when quests try to disable it
 @if(ModuleExists("EquipmentEx"))
 @wrapMethod(EquipmentSystemPlayerData)
 public final func OnQuestDisableWardrobeSetRequest(request: ref<QuestDisableWardrobeSetRequest>) {
@@ -327,13 +436,13 @@ public final func OnQuestDisableWardrobeSetRequest(request: ref<QuestDisableWard
     return;
   };
 
-  let outfitSystem = OutfitSystem.GetInstance(this.m_owner.GetGame());
-  if IsDefined(outfitSystem) {
-    outfitSystem.Enable();
+  // Re-enable outfit system - we handle quest outfits ourselves
+  if IsDefined(this.m_outfitSystem) {
+    this.m_outfitSystem.Enable();
   };
 }
 
-// Also enable when inventory is opened, in case the above didn't work due to initialization order
+// Start watcher when inventory opens
 @if(ModuleExists("EquipmentEx"))
 @wrapMethod(gameuiInventoryGameController)
 protected cb func OnInitialize() -> Bool {
@@ -344,21 +453,26 @@ protected cb func OnInitialize() -> Bool {
     return result;
   };
 
-  // Enable outfit system if it's disabled but no blocked outfit is equipped
   let player = this.GetPlayerControlledObject();
-  if IsDefined(player) {
-    let outfitSystem = OutfitSystem.GetInstance(player.GetGame());
-    if IsDefined(outfitSystem) && outfitSystem.IsDisabled() {
-      // Check if there's actually a blocked outfit - if not, safe to enable
-      let transactionSystem = GameInstance.GetTransactionSystem(player.GetGame());
-      let outfitItem = transactionSystem.GetItemInSlot(player, t"AttachmentSlots.Outfit");
-      let hasBlockedOutfit = IsDefined(outfitItem) && outfitItem.GetItemData().HasTag(n"UnequipBlocked");
-      
-      if !hasBlockedOutfit {
-        outfitSystem.Enable();
-      };
-    };
+  if !IsDefined(player) {
+    return result;
   };
 
+  // Start wardrobe watcher - it will clear quest outfit only when wardrobe opens
+  this.m_olmn_wardrobeWatcher = OLMN_WardrobeWatcher.Create(this, player);
+  GameInstance.GetDelaySystem(player.GetGame()).DelayCallback(this.m_olmn_wardrobeWatcher, 0.05, false);
+
   return result;
+}
+
+// Stop watcher when inventory closes
+@if(ModuleExists("EquipmentEx"))
+@wrapMethod(gameuiInventoryGameController)
+protected cb func OnUninitialize() -> Bool {
+  if IsDefined(this.m_olmn_wardrobeWatcher) {
+    this.m_olmn_wardrobeWatcher.Stop();
+    this.m_olmn_wardrobeWatcher = null;
+  };
+
+  return wrappedMethod();
 }
